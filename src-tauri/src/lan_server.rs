@@ -196,7 +196,6 @@ fn detect_pdf_pages_file(path: &PathBuf, file_name: &str, file_size: u64) -> i64
     if !file_name.to_ascii_lowercase().ends_with(".pdf") {
         return 1;
     }
-    // Avoid loading giant PDFs completely into memory just to estimate page count
     if file_size > 150 * 1024 * 1024 {
         return 1;
     }
@@ -229,7 +228,6 @@ fn detect_pdf_pages_file(path: &PathBuf, file_name: &str, file_size: u64) -> i64
 }
 
 fn handle_client(mut stream: TcpStream, app_dir: PathBuf) {
-    // Generous read timeout for huge files with no size cap
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(600)));
     let (method, full_path, headers, leftover) = match read_http_headers(&mut stream) {
         Some(req) => req,
@@ -286,6 +284,14 @@ fn handle_client(mut stream: TcpStream, app_dir: PathBuf) {
             .chars()
             .take(60)
             .collect::<String>();
+        let batch_key = q
+            .get("batch")
+            .cloned()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(64)
+            .collect::<String>();
         let color_mode = if q.get("color").map(|s| s == "color").unwrap_or(false) { "color" } else { "bw" };
         let sides = if q.get("sides").map(|s| s == "double").unwrap_or(false) { "double" } else { "single" };
         let copies = q.get("copies").and_then(|s| s.parse::<i64>().ok()).unwrap_or(1).clamp(1, 5000);
@@ -313,15 +319,23 @@ fn handle_client(mut stream: TcpStream, app_dir: PathBuf) {
         };
 
         let settings = db::load_settings(&conn);
-        let order_no = db::next_order_no(&conn);
+        let order_no = db::next_order_no_for_batch(&conn, &batch_key);
         let now_iq = db::baghdad_now();
         let today = now_iq.format("%Y-%m-%d").to_string();
         let now_str = now_iq.format("%Y-%m-%d %H:%M:%S").to_string();
 
-        let save_root = PathBuf::from(&settings.save_dir).join(&today);
-        let _ = fs::create_dir_all(&save_root);
-        let stored_name = format!("Order_{}_{}", order_no, file_name);
-        let full_file_path = save_root.join(&stored_name);
+        // Dedicated folder per order so all files from the same customer stay neatly together
+        let order_folder = PathBuf::from(&settings.save_dir)
+            .join(&today)
+            .join(format!("Order_{}", order_no));
+        let _ = fs::create_dir_all(&order_folder);
+
+        // Ensure unique filename inside the order folder if customer sends duplicate names
+        let mut full_file_path = order_folder.join(&file_name);
+        if full_file_path.exists() {
+            let stamp = now_iq.timestamp_millis() % 100000;
+            full_file_path = order_folder.join(format!("{}_{}", stamp, file_name));
+        }
 
         let file_size = match stream_body_to_file(&mut stream, &leftover, content_length, &full_file_path) {
             Ok(sz) if sz > 0 => sz,
@@ -344,9 +358,9 @@ fn handle_client(mut stream: TcpStream, app_dir: PathBuf) {
         let file_path_str = full_file_path.to_string_lossy().to_string();
 
         let res = conn.execute(
-            "INSERT INTO print_jobs (order_no, customer_name, file_name, file_path, file_size, pages, color_mode, sides, copies, binding, note, total_iqd, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13)",
-            params![order_no, customer_name, file_name, file_path_str, file_size as i64, pages, color_mode, sides, copies, binding, note, total_iqd, now_str],
+            "INSERT INTO print_jobs (order_no, customer_name, file_name, file_path, file_size, pages, color_mode, sides, copies, binding, note, total_iqd, status, created_at, batch_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14)",
+            params![order_no, customer_name, file_name, file_path_str, file_size as i64, pages, color_mode, sides, copies, binding, note, total_iqd, now_str, batch_key],
         );
 
         match res {
@@ -445,7 +459,7 @@ const UPLOAD_HTML: &str = r#"<!DOCTYPE html>
     border-radius: 14px; padding: 20px; text-align: center;
   }
   .result .ok-title { font-size: 16px; font-weight: 700; color: #166534; }
-  .result .no { font-size: 36px; font-weight: 900; color: #15803d; margin: 6px 0; direction: ltr; word-break: break-word; }
+  .result .no { font-size: 40px; font-weight: 900; color: #15803d; margin: 6px 0; direction: ltr; }
   .result .ok-sub { font-size: 13.5px; color: #166534; }
   .err {
     display: none; margin-top: 14px; background: #fef2f2; border: 1px solid #dc2626;
@@ -542,9 +556,9 @@ fetch('/api/rates').then(r => r.json()).then(d => {
   if (d.shop_name) document.getElementById('shopName').textContent = d.shop_name;
 }).catch(() => {});
 
-function uploadOne(file, cust, index, totalCount, baseLoaded, grandTotal) {
+function uploadOne(file, cust, batch, index, totalCount, baseLoaded, grandTotal) {
   return new Promise((resolve, reject) => {
-    const qs = new URLSearchParams({ name: file.name, customer: cust });
+    const qs = new URLSearchParams({ name: file.name, customer: cust, batch: batch });
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/upload?' + qs.toString(), true);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -554,7 +568,7 @@ function uploadOne(file, cust, index, totalCount, baseLoaded, grandTotal) {
       const doneNow = baseLoaded + e.loaded;
       const pct = Math.min(100, Math.round((doneNow / Math.max(1, grandTotal)) * 100));
       document.getElementById('progLabel').textContent =
-        totalCount > 1 ? ('جاري تحميل الملف ' + (index + 1) + ' من ' + totalCount + '...') : 'جاري تحميل الملف...';
+        totalCount > 1 ? ('جاري تحميل ' + (index + 1) + ' من ' + totalCount + '...') : 'جاري تحميل الملف...';
       document.getElementById('progPct').textContent = pct + '%';
       document.getElementById('progFill').style.width = pct + '%';
       document.getElementById('progSub').textContent = fmtMB(doneNow) + ' / ' + fmtMB(grandTotal);
@@ -595,6 +609,7 @@ async function sendFiles() {
 
   const files = Array.from(fi.files);
   const grandTotal = files.reduce((s, f) => s + f.size, 0);
+  const batch = Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
 
   btn.disabled = true;
   btn.textContent = 'جاري الإرسال...';
@@ -603,23 +618,23 @@ async function sendFiles() {
   document.getElementById('progFill').style.width = '0%';
   document.getElementById('progSub').textContent = '0.00 / ' + fmtMB(grandTotal);
 
-  const orders = [];
+  let orderNo = null;
   let baseLoaded = 0;
   try {
     for (let i = 0; i < files.length; i++) {
-      const data = await uploadOne(files[i], cust, i, files.length, baseLoaded, grandTotal);
+      const data = await uploadOne(files[i], cust, batch, i, files.length, baseLoaded, grandTotal);
       baseLoaded += files[i].size;
-      orders.push(data);
+      if (orderNo === null) orderNo = data.order_no;
     }
     document.getElementById('progLabel').textContent = 'اكتمل التحميل';
     document.getElementById('progPct').textContent = '100%';
     document.getElementById('progFill').style.width = '100%';
     document.getElementById('progSub').textContent = fmtMB(grandTotal) + ' / ' + fmtMB(grandTotal);
 
-    const nums = orders.map(o => '#' + o.order_no).join('  ');
+    const countText = files.length > 1 ? (' (' + files.length + ' ملف/صورة بطلب واحد)') : '';
     resBox.innerHTML =
-      '<div class="ok-title">وصلت ملفاتك بنجاح</div>' +
-      '<div class="no">' + nums + '</div>' +
+      '<div class="ok-title">وصل طلبك بنجاح' + countText + '</div>' +
+      '<div class="no">#' + orderNo + '</div>' +
       '<div class="ok-sub">اذكر رقم الطلب لصاحب المكتبة</div>';
     resBox.style.display = 'block';
     fi.value = '';

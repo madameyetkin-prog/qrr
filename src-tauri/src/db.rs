@@ -67,6 +67,8 @@ pub struct PrintJob {
     pub total_iqd: f64,
     pub status: String,     // "new" | "ready" | "paid"
     pub created_at: String,
+    #[serde(default)]
+    pub batch_key: String,
 }
 
 #[cfg(target_os = "windows")]
@@ -109,13 +111,19 @@ fn init_schema(conn: &Connection) -> Result<()> {
             note TEXT NOT NULL DEFAULT '',
             total_iqd REAL NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT 'new',
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            batch_key TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );",
     )?;
+    // Safe migration for existing databases created before batch_key existed
+    let _ = conn.execute(
+        "ALTER TABLE print_jobs ADD COLUMN batch_key TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     Ok(())
 }
 
@@ -170,7 +178,19 @@ pub fn save_settings(conn: &Connection, s: &Settings) -> Result<()> {
     Ok(())
 }
 
-pub fn next_order_no(conn: &Connection) -> i64 {
+pub fn next_order_no_for_batch(conn: &Connection, batch_key: &str) -> i64 {
+    if !batch_key.trim().is_empty() {
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT order_no FROM print_jobs WHERE batch_key = ?1 ORDER BY id ASC LIMIT 1",
+                params![batch_key],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(n) = existing {
+            return n;
+        }
+    }
     let today = baghdad_now().format("%Y-%m-%d").to_string();
     let max_today: Option<i64> = conn
         .query_row(

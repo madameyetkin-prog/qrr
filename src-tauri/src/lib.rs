@@ -5,7 +5,7 @@ use db::{PrintJob, Settings};
 use rusqlite::params;
 use serde::Serialize;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use tauri::{Manager, State};
@@ -95,8 +95,8 @@ fn list_jobs(state: State<AppState>) -> Result<Vec<PrintJob>, String> {
     let conn = db::open_db(&state.app_dir).map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, order_no, customer_name, file_name, file_path, file_size, pages, color_mode, sides, copies, binding, note, total_iqd, status, created_at
-             FROM print_jobs ORDER BY id DESC LIMIT 1000",
+            "SELECT id, order_no, customer_name, file_name, file_path, file_size, pages, color_mode, sides, copies, binding, note, total_iqd, status, created_at, COALESCE(batch_key, '')
+             FROM print_jobs ORDER BY id DESC LIMIT 2000",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -117,6 +117,7 @@ fn list_jobs(state: State<AppState>) -> Result<Vec<PrintJob>, String> {
                 total_iqd: r.get(12)?,
                 status: r.get(13)?,
                 created_at: r.get(14)?,
+                batch_key: r.get(15)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -147,6 +148,20 @@ fn update_job(
 }
 
 #[tauri::command]
+fn mark_jobs_status(state: State<AppState>, ids: Vec<i64>, status: String) -> Result<(), String> {
+    let _g = state.db_lock.lock().unwrap();
+    let conn = db::open_db(&state.app_dir).map_err(|e| e.to_string())?;
+    for id in ids {
+        conn.execute(
+            "UPDATE print_jobs SET status=?1 WHERE id=?2",
+            params![status, id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn delete_job(state: State<AppState>, id: i64) -> Result<(), String> {
     let _g = state.db_lock.lock().unwrap();
     let conn = db::open_db(&state.app_dir).map_err(|e| e.to_string())?;
@@ -158,6 +173,23 @@ fn delete_job(state: State<AppState>, id: i64) -> Result<(), String> {
     }
     conn.execute("DELETE FROM print_jobs WHERE id=?1", params![id])
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_jobs(state: State<AppState>, ids: Vec<i64>) -> Result<(), String> {
+    let _g = state.db_lock.lock().unwrap();
+    let conn = db::open_db(&state.app_dir).map_err(|e| e.to_string())?;
+    for id in ids {
+        let path: Option<String> = conn
+            .query_row("SELECT file_path FROM print_jobs WHERE id=?1", params![id], |r| r.get(0))
+            .ok();
+        if let Some(p) = path {
+            let _ = fs::remove_file(p);
+        }
+        conn.execute("DELETE FROM print_jobs WHERE id=?1", params![id])
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -223,6 +255,51 @@ fn open_job_file_with(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_order_folder(file_path: String) -> Result<(), String> {
+    let parent = Path::new(&file_path)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or(file_path);
+    open_job_file(parent)
+}
+
+#[tauri::command]
+fn save_file_copy_to_downloads(
+    state: State<AppState>,
+    file_path: String,
+    file_name: String,
+) -> Result<String, String> {
+    let dl_dir = {
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(profile) = std::env::var("USERPROFILE") {
+                PathBuf::from(profile).join("Downloads")
+            } else {
+                let _g = state.db_lock.lock().unwrap();
+                let conn = db::open_db(&state.app_dir).map_err(|e| e.to_string())?;
+                PathBuf::from(db::load_settings(&conn).save_dir)
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if let Ok(home) = std::env::var("HOME") {
+                PathBuf::from(home).join("Downloads")
+            } else {
+                PathBuf::from(".")
+            }
+        }
+    };
+    let _ = fs::create_dir_all(&dl_dir);
+    let mut dest = dl_dir.join(&file_name);
+    if dest.exists() {
+        let stamp = db::baghdad_now().timestamp() % 100000;
+        dest = dl_dir.join(format!("{}_{}", stamp, file_name));
+    }
+    fs::copy(&file_path, &dest).map_err(|e| format!("تعذّر حفظ النسخة: {}", e))?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn read_image_data_url(path: String) -> Result<String, String> {
     let bytes = fs::read(&path).map_err(|e| format!("تعذّر قراءة الصورة: {}", e))?;
     let mime = guess_mime(&path);
@@ -236,24 +313,36 @@ fn save_merged_pdf(
     pdf_bytes: Vec<u8>,
     customer_name: String,
     pages: i64,
+    batch_key: Option<String>,
+    existing_order_no: Option<i64>,
 ) -> Result<PrintJob, String> {
     let _g = state.db_lock.lock().unwrap();
     let conn = db::open_db(&state.app_dir).map_err(|e| e.to_string())?;
     let settings = db::load_settings(&conn);
-    let order_no = db::next_order_no(&conn);
+    let bk = batch_key.unwrap_or_default();
+    let order_no = match existing_order_no {
+        Some(n) if n > 0 => n,
+        _ => db::next_order_no_for_batch(&conn, &bk),
+    };
     let now_iq = db::baghdad_now();
     let today = now_iq.format("%Y-%m-%d").to_string();
     let now_str = now_iq.format("%Y-%m-%d %H:%M:%S").to_string();
 
-    let save_root = PathBuf::from(&settings.save_dir).join(&today);
-    let _ = fs::create_dir_all(&save_root);
+    let order_folder = PathBuf::from(&settings.save_dir)
+        .join(&today)
+        .join(format!("Order_{}", order_no));
+    let _ = fs::create_dir_all(&order_folder);
+
     let clean_name = if file_name.trim().is_empty() {
-        format!("Images_Order_{}.pdf", order_no)
+        format!("صور_مدمجة_{}.pdf", order_no)
     } else {
         file_name.trim().to_string()
     };
-    let stored_name = format!("Order_{}_{}", order_no, clean_name);
-    let full_path = save_root.join(&stored_name);
+    let mut full_path = order_folder.join(&clean_name);
+    if full_path.exists() {
+        let stamp = now_iq.timestamp() % 10000;
+        full_path = order_folder.join(format!("{}_{}", stamp, clean_name));
+    }
 
     fs::write(&full_path, &pdf_bytes).map_err(|e| format!("تعذّر حفظ ملف PDF: {}", e))?;
 
@@ -264,9 +353,9 @@ fn save_merged_pdf(
     let note = format!("تم دمج {} صورة بملف PDF واحد", safe_pages);
 
     conn.execute(
-        "INSERT INTO print_jobs (order_no, customer_name, file_name, file_path, file_size, pages, color_mode, sides, copies, binding, note, total_iqd, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'bw', 'single', 1, 'none', ?7, ?8, 'new', ?9)",
-        params![order_no, customer_name, clean_name, file_path_str, file_size, safe_pages, note, total_iqd, now_str],
+        "INSERT INTO print_jobs (order_no, customer_name, file_name, file_path, file_size, pages, color_mode, sides, copies, binding, note, total_iqd, status, created_at, batch_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'bw', 'single', 1, 'none', ?7, ?8, 'new', ?9, ?10)",
+        params![order_no, customer_name, clean_name, file_path_str, file_size, safe_pages, note, total_iqd, now_str, bk],
     )
     .map_err(|e| e.to_string())?;
 
@@ -287,6 +376,7 @@ fn save_merged_pdf(
         total_iqd,
         status: "new".to_string(),
         created_at: now_str,
+        batch_key: bk,
     })
 }
 
@@ -327,10 +417,14 @@ pub fn run() {
             save_settings,
             list_jobs,
             update_job,
+            mark_jobs_status,
             delete_job,
+            delete_jobs,
             cleanup_paid_jobs,
             open_job_file,
             open_job_file_with,
+            open_order_folder,
+            save_file_copy_to_downloads,
             read_image_data_url,
             save_merged_pdf,
             open_save_folder,
