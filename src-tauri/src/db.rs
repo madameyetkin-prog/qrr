@@ -179,11 +179,12 @@ pub fn save_settings(conn: &Connection, s: &Settings) -> Result<()> {
 }
 
 pub fn next_order_no_for_batch(conn: &Connection, batch_key: &str) -> i64 {
-    if !batch_key.trim().is_empty() {
+    let bk = batch_key.trim();
+    if !bk.is_empty() {
         let existing: Option<i64> = conn
             .query_row(
                 "SELECT order_no FROM print_jobs WHERE batch_key = ?1 ORDER BY id ASC LIMIT 1",
-                params![batch_key],
+                params![bk],
                 |r| r.get(0),
             )
             .ok();
@@ -191,17 +192,31 @@ pub fn next_order_no_for_batch(conn: &Connection, batch_key: &str) -> i64 {
             return n;
         }
     }
-    let today = baghdad_now().format("%Y-%m-%d").to_string();
-    let max_today: Option<i64> = conn
+
+    // Persistent monotonically increasing counter (never stuck on 101 even after deletes/restarts)
+    let stored: i64 = conn
         .query_row(
-            "SELECT MAX(order_no) FROM print_jobs WHERE substr(created_at, 1, 10) = ?1",
-            params![today],
-            |r| r.get(0),
+            "SELECT value FROM settings WHERE key = 'last_order_no'",
+            [],
+            |r| r.get::<_, String>(0),
         )
         .ok()
-        .flatten();
-    match max_today {
-        Some(n) if n >= 100 => n + 1,
-        _ => 101,
-    }
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(100);
+
+    let max_db: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(order_no), 100) FROM print_jobs",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(100);
+
+    let next = stored.max(max_db).max(100) + 1;
+    let _ = conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('last_order_no', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![next.to_string()],
+    );
+    next
 }

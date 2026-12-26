@@ -25,6 +25,7 @@ import {
   Download,
   PackageOpen,
   ZoomIn,
+  Wallet,
 } from "lucide-react";
 import { buildPdfFromImageDataUrls } from "./pdfMerge";
 
@@ -342,7 +343,7 @@ function ImageThumb({
 }
 
 export default function App() {
-  const [tab, setTab] = useState<"jobs" | "all_files" | "qr" | "settings">("jobs");
+  const [tab, setTab] = useState<"jobs" | "all_files" | "money" | "qr" | "settings">("jobs");
   const [serverInfo, setServerInfo] = useState<ServerInfo>({
     local_ip: "127.0.0.1",
     port: 5050,
@@ -482,6 +483,8 @@ export default function App() {
   const incomingOrderCount = allGroups.filter((g) => !g.allPaid).length;
   const printedOrderCount = allGroups.filter((g) => g.allPaid).length;
   const totalRevenue = jobs.reduce((s, j) => s + j.total_iqd, 0);
+  const pendingRevenue = jobs.filter((j) => j.status !== "paid").reduce((s, j) => s + j.total_iqd, 0);
+  const paidRevenue = jobs.filter((j) => j.status === "paid").reduce((s, j) => s + j.total_iqd, 0);
 
   const handleSetTheme = (nextTheme: ThemeId) => {
     const next = { ...settings, theme: nextTheme };
@@ -720,9 +723,7 @@ export default function App() {
             )}
           </div>
 
-          <div className={`text-2xl lg:text-3xl font-black tabular-nums ${th.total}`}>
-            {g.totalIqd.toLocaleString()} د.ع
-          </div>
+
         </div>
 
         {/* BIG ACTIONS BAR */}
@@ -868,9 +869,7 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-3">
-                <div className={`text-2xl font-black tabular-nums ${th.total}`}>
-                  {activeGroup.totalIqd.toLocaleString()} د.ع
-                </div>
+
                 <button
                   onClick={() => setOpenGroupKey(null)}
                   className={`p-2.5 rounded-xl ${th.navInactive}`}
@@ -1018,38 +1017,8 @@ export default function App() {
                           <div className="text-xs font-bold break-all" dir="auto">
                             {j.file_name}
                           </div>
-                          <div className="flex items-center justify-between text-xs">
-                            <span className={th.textMuted} dir="ltr">
-                              {fmtSize(j.file_size)}
-                            </span>
-                            <span className={`font-black ${th.total}`}>
-                              {j.total_iqd.toLocaleString()} د.ع
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <select
-                              value={j.color_mode}
-                              onChange={(e) =>
-                                handleUpdateJob(j, { color_mode: e.target.value as any })
-                              }
-                              className={`flex-1 border rounded-lg px-2 py-1 text-xs font-bold ${th.input}`}
-                            >
-                              <option value="bw">أسود</option>
-                              <option value="color">ملوّن</option>
-                            </select>
-                            <input
-                              type="number"
-                              min={1}
-                              value={j.copies}
-                              onChange={(e) =>
-                                handleUpdateJob(j, {
-                                  copies: Math.max(1, Number(e.target.value) || 1),
-                                })
-                              }
-                              className={`w-14 border rounded-lg px-1.5 py-1 text-xs text-center font-bold ${th.input}`}
-                              title="عدد النسخ"
-                            />
+                          <div className={`text-xs ${th.textMuted}`} dir="ltr">
+                            {fmtSize(j.file_size)}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -1119,71 +1088,6 @@ export default function App() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">
-                            <label className="text-xs font-bold flex items-center gap-1">
-                              صفحات
-                              <input
-                                type="number"
-                                min={1}
-                                value={j.pages}
-                                onChange={(e) =>
-                                  handleUpdateJob(j, {
-                                    pages: Math.max(1, Number(e.target.value) || 1),
-                                  })
-                                }
-                                className={`w-16 border rounded-lg px-2 py-1 text-xs text-center font-bold ${th.input}`}
-                              />
-                            </label>
-                            <select
-                              value={j.color_mode}
-                              onChange={(e) =>
-                                handleUpdateJob(j, { color_mode: e.target.value as any })
-                              }
-                              className={`border rounded-lg px-2 py-1 text-xs font-bold ${th.input}`}
-                            >
-                              <option value="bw">أسود</option>
-                              <option value="color">ملوّن</option>
-                            </select>
-                            <select
-                              value={j.sides}
-                              onChange={(e) =>
-                                handleUpdateJob(j, { sides: e.target.value as any })
-                              }
-                              className={`border rounded-lg px-2 py-1 text-xs font-bold ${th.input}`}
-                            >
-                              <option value="single">وجه</option>
-                              <option value="double">وجهين</option>
-                            </select>
-                            <label className="text-xs font-bold flex items-center gap-1">
-                              نسخ
-                              <input
-                                type="number"
-                                min={1}
-                                value={j.copies}
-                                onChange={(e) =>
-                                  handleUpdateJob(j, {
-                                    copies: Math.max(1, Number(e.target.value) || 1),
-                                  })
-                                }
-                                className={`w-14 border rounded-lg px-2 py-1 text-xs text-center font-bold ${th.input}`}
-                              />
-                            </label>
-                            <select
-                              value={j.binding}
-                              onChange={(e) =>
-                                handleUpdateJob(j, { binding: e.target.value as any })
-                              }
-                              className={`border rounded-lg px-2 py-1 text-xs font-bold ${th.input}`}
-                            >
-                              <option value="none">بدون</option>
-                              <option value="staple">كبس</option>
-                              <option value="spiral">سبايرول</option>
-                            </select>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className={`font-black text-base tabular-nums ${th.total}`}>
-                              {j.total_iqd.toLocaleString()} د.ع
-                            </span>
                             <button
                               onClick={() =>
                                 invoke("open_job_file", { path: j.file_path }).catch(() => {})
@@ -1271,6 +1175,16 @@ export default function App() {
           </button>
 
           <button
+            onClick={() => setTab("money")}
+            className={`px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 ${
+              tab === "money" ? "bg-emerald-600 text-white" : th.navInactive
+            }`}
+          >
+            <Wallet className="w-4 h-4" />
+            <span>المبالغ</span>
+          </button>
+
+          <button
             onClick={() => setTab("qr")}
             className={`px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 ${
               tab === "qr" ? "bg-orange-600 text-white" : th.navInactive
@@ -1349,9 +1263,9 @@ export default function App() {
                 </div>
               </div>
               <div className={`border rounded-2xl p-5 ${th.card}`}>
-                <div className={`text-sm font-bold ${th.textMuted}`}>مجموع المبالغ</div>
-                <div className={`text-3xl font-black mt-1 tabular-nums ${th.total}`}>
-                  {totalRevenue.toLocaleString()} د.ع
+                <div className={`text-sm font-bold ${th.textMuted}`}>إجمالي الطلبات</div>
+                <div className="text-3xl font-black text-sky-500 mt-1">
+                  {allGroups.length}
                 </div>
               </div>
             </div>
@@ -1437,6 +1351,171 @@ export default function App() {
                 </div>
               ) : (
                 allTabGroups.map((g) => renderOrderBox(g))
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === "money" && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className={`border rounded-2xl p-5 ${th.card}`}>
+                <div className={`text-sm font-bold ${th.textMuted}`}>مجموع المبالغ الكلي</div>
+                <div className={`text-3xl font-black mt-1 tabular-nums ${th.total}`}>
+                  {totalRevenue.toLocaleString()} د.ع
+                </div>
+              </div>
+              <div className={`border rounded-2xl p-5 ${th.card}`}>
+                <div className={`text-sm font-bold ${th.textMuted}`}>المطبوع / المدفوع</div>
+                <div className="text-3xl font-black text-emerald-500 mt-1 tabular-nums">
+                  {paidRevenue.toLocaleString()} د.ع
+                </div>
+              </div>
+              <div className={`border rounded-2xl p-5 ${th.card}`}>
+                <div className={`text-sm font-bold ${th.textMuted}`}>بانتظار الدفع</div>
+                <div className="text-3xl font-black text-amber-500 mt-1 tabular-nums">
+                  {pendingRevenue.toLocaleString()} د.ع
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-extrabold text-lg">
+                المبالغ والحسابات (تبويب خاص بصاحب المكتبة فقط)
+              </h2>
+              <div className="flex items-center gap-2">
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="بحث برقم الطلب أو الاسم..."
+                  className={`border rounded-xl px-4 py-2 text-sm w-64 ${th.input}`}
+                />
+                <button
+                  onClick={() => setTab("settings")}
+                  className={`px-4 py-2 rounded-xl text-sm font-bold ${th.navInactive}`}
+                >
+                  تعديل أسعار الصفحة
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {allGroups.length === 0 ? (
+                <div className={`border rounded-2xl p-14 text-center ${th.card}`}>
+                  <Wallet className="w-10 h-10 mx-auto mb-3 text-slate-500" />
+                  <div className="font-extrabold text-lg">لا توجد حسابات بعد</div>
+                </div>
+              ) : (
+                allGroups
+                  .filter((g) => {
+                    if (!search.trim()) return true;
+                    const q = search.trim().toLowerCase();
+                    return (
+                      g.customerName.toLowerCase().includes(q) ||
+                      g.orderLabel.toLowerCase().includes(q) ||
+                      g.jobs.some((j) => j.file_name.toLowerCase().includes(q))
+                    );
+                  })
+                  .map((g) => (
+                    <div key={g.key} className={`border-2 rounded-2xl p-5 space-y-4 ${th.card}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 flex-wrap">
+                          <span className="bg-orange-600 text-white font-black text-base px-3 py-1 rounded-xl">
+                            {g.orderLabel}
+                          </span>
+                          <span className="font-extrabold text-lg">{g.customerName}</span>
+                          <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${th.badge}`}>
+                            {g.jobs.length} ملف/صورة
+                          </span>
+                          {g.allPaid && (
+                            <span className="bg-emerald-600 text-white text-xs font-bold px-2.5 py-1 rounded-lg">
+                              تمت الطباعة
+                            </span>
+                          )}
+                        </div>
+                        <div className={`text-2xl font-black tabular-nums ${th.total}`}>
+                          {g.totalIqd.toLocaleString()} د.ع
+                        </div>
+                      </div>
+
+                      <div className={`border-t pt-3 space-y-2.5 ${th.border}`}>
+                        {g.jobs.map((j) => (
+                          <div
+                            key={j.id}
+                            className={`rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 ${th.cardSub}`}
+                          >
+                            <div className="text-sm font-bold break-all flex-1" dir="auto">
+                              {j.file_name}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="text-xs font-bold flex items-center gap-1">
+                                صفحات
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={j.pages}
+                                  onChange={(e) =>
+                                    handleUpdateJob(j, {
+                                      pages: Math.max(1, Number(e.target.value) || 1),
+                                    })
+                                  }
+                                  className={`w-16 border rounded-lg px-2 py-1 text-xs text-center font-bold ${th.input}`}
+                                />
+                              </label>
+                              <select
+                                value={j.color_mode}
+                                onChange={(e) =>
+                                  handleUpdateJob(j, { color_mode: e.target.value as any })
+                                }
+                                className={`border rounded-lg px-2 py-1 text-xs font-bold ${th.input}`}
+                              >
+                                <option value="bw">أسود</option>
+                                <option value="color">ملوّن</option>
+                              </select>
+                              <select
+                                value={j.sides}
+                                onChange={(e) =>
+                                  handleUpdateJob(j, { sides: e.target.value as any })
+                                }
+                                className={`border rounded-lg px-2 py-1 text-xs font-bold ${th.input}`}
+                              >
+                                <option value="single">وجه</option>
+                                <option value="double">وجهين</option>
+                              </select>
+                              <label className="text-xs font-bold flex items-center gap-1">
+                                نسخ
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={j.copies}
+                                  onChange={(e) =>
+                                    handleUpdateJob(j, {
+                                      copies: Math.max(1, Number(e.target.value) || 1),
+                                    })
+                                  }
+                                  className={`w-14 border rounded-lg px-2 py-1 text-xs text-center font-bold ${th.input}`}
+                                />
+                              </label>
+                              <select
+                                value={j.binding}
+                                onChange={(e) =>
+                                  handleUpdateJob(j, { binding: e.target.value as any })
+                                }
+                                className={`border rounded-lg px-2 py-1 text-xs font-bold ${th.input}`}
+                              >
+                                <option value="none">بدون</option>
+                                <option value="staple">كبس</option>
+                                <option value="spiral">سبايرول</option>
+                              </select>
+                              <span className={`font-black text-sm min-w-[80px] text-center tabular-nums ${th.total}`}>
+                                {j.total_iqd.toLocaleString()} د.ع
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))
               )}
             </div>
           </div>
