@@ -1,0 +1,12 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  font-family: "Segoe UI", Tahoma, system-ui, -apple-system, sans-serif;
+  user-select: none;
+}
+
+input, select, textarea {
+  user-select: text;
+}

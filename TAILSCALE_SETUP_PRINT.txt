@@ -1,0 +1,16 @@
+========================================================================
+إعداد الرابط الثابت (مجاني 100%) لتطبيق ويست طباعة - منفذ 5050
+========================================================================
+
+1) لوضع بدون إنترنت (نفس الواي فاي / هوت سبوت الويندوز):
+افتح CMD كمسؤول ونفّذ (مرة واحدة فقط):
+netsh advfirewall firewall add rule name="West Print Hub 5050" dir=in action=allow protocol=TCP localport=5050 profile=any
+
+2) لوضع الرابط الدائم (يستقبل من 4G/5G بدون نفس الشبكة - مجاني):
+winget install Tailscale.Tailscale --accept-package-agreements --accept-source-agreements
+start "" "C:\Program Files\Tailscale\tailscale-ipn.exe" && "C:\Program Files\Tailscale\tailscale.exe" up
+"C:\Program Files\Tailscale\tailscale.exe" funnel --bg 5050
+"C:\Program Files\Tailscale\tailscale.exe" funnel status
+
+انسخ الرابط الناتج (https://<اسم-الحاسبة>.<tailnet>.ts.net)
+وضعه داخل التطبيق في تبويب: الأسعار والإعدادات -> الرابط الدائم.
