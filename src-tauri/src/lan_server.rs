@@ -245,12 +245,6 @@ fn handle_client(mut stream: TcpStream, app_dir: PathBuf) {
             .unwrap_or_default();
         let json = serde_json::json!({
             "shop_name": s.shop_name,
-            "bw_single": s.bw_single,
-            "bw_double": s.bw_double,
-            "color_single": s.color_single,
-            "color_double": s.color_double,
-            "staple_fee": s.staple_fee,
-            "spiral_fee": s.spiral_fee,
         })
         .to_string();
         send_response(&mut stream, "200 OK", "application/json; charset=utf-8", json.as_bytes());
@@ -319,9 +313,7 @@ fn handle_client(mut stream: TcpStream, app_dir: PathBuf) {
                 let ok = serde_json::json!({
                     "ok": true,
                     "order_no": order_no,
-                    "file_name": file_name,
-                    "pages": pages,
-                    "total_iqd": total_iqd
+                    "file_name": file_name
                 })
                 .to_string();
                 send_response(&mut stream, "200 OK", "application/json; charset=utf-8", ok.as_bytes());
@@ -378,7 +370,6 @@ const UPLOAD_HTML: &str = r#"<!DOCTYPE html>
     <div class="logo">🖨️</div>
     <h1 id="shopName">مكتبة ويست للطباعة</h1>
     <div class="sub">اختر ملفك وأرسله مباشرة للحاسبة بدون واتساب</div>
-    <div class="rates" id="ratesBox"></div>
   </div>
 
   <div class="card">
@@ -445,11 +436,6 @@ fi.addEventListener('change', () => {
 
 fetch('/api/rates').then(r => r.json()).then(d => {
   if (d.shop_name) document.getElementById('shopName').textContent = d.shop_name;
-  document.getElementById('ratesBox').innerHTML =
-    '<span class="chip">أسود: ' + d.bw_single + ' د.ع</span>' +
-    '<span class="chip">أسود وجهين: ' + d.bw_double + ' د.ع</span>' +
-    '<span class="chip">ملوّن: ' + d.color_single + ' د.ع</span>' +
-    '<span class="chip">ملوّن وجهين: ' + d.color_double + ' د.ع</span>';
 }).catch(() => {});
 
 async function sendFiles() {
@@ -491,9 +477,7 @@ async function sendFiles() {
       orders.push(data);
     }
     const nums = orders.map(o => '#' + o.order_no).join(' ، ');
-    const sum = orders.reduce((s, o) => s + Number(o.total_iqd || 0), 0);
-    const pages = orders.reduce((s, o) => s + Number(o.pages || 1), 0);
-    resBox.innerHTML = '<div>✅ وصلت ملفاتك لأبو المكتبة!</div><div class="no">' + nums + '</div><div style="font-size:13px;color:#d1fae5">عدد الصفحات التقديري: ' + pages + ' • السعر التقديري: ' + sum.toLocaleString() + ' د.ع</div>';
+    resBox.innerHTML = '<div>✅ وصلت ملفاتك بنجاح!</div><div class="no">' + nums + '</div><div style="font-size:13px;color:#d1fae5">اذكر رقم الطلب عند الاستلام</div>';
     resBox.style.display = 'block';
     fi.value = '';
     filesText.textContent = '';

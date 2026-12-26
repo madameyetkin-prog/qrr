@@ -32,8 +32,8 @@ jobs:
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-latest
-          name: West Print Hub v1.0.0 (Windows)
+          tag_name: v1.0.1-latest
+          name: West Print Hub v1.0.1 (Windows)
           files: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
