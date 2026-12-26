@@ -22,6 +22,47 @@ struct ServerInfo {
     local_url: String,
 }
 
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < input.len() {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+fn guess_mime(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".bmp") {
+        "image/bmp"
+    } else {
+        "image/jpeg"
+    }
+}
+
 #[tauri::command]
 fn get_server_info() -> ServerInfo {
     let ip = lan_server::detect_local_ip();
@@ -55,7 +96,7 @@ fn list_jobs(state: State<AppState>) -> Result<Vec<PrintJob>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT id, order_no, customer_name, file_name, file_path, file_size, pages, color_mode, sides, copies, binding, note, total_iqd, status, created_at
-             FROM print_jobs ORDER BY id DESC LIMIT 300",
+             FROM print_jobs ORDER BY id DESC LIMIT 1000",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -162,6 +203,94 @@ fn open_job_file(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_job_file_with(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("rundll32.exe")
+            .args(["shell32.dll,OpenAs_RunDLL", &path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(&path).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open").arg(&path).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn read_image_data_url(path: String) -> Result<String, String> {
+    let bytes = fs::read(&path).map_err(|e| format!("تعذّر قراءة الصورة: {}", e))?;
+    let mime = guess_mime(&path);
+    Ok(format!("data:{};base64,{}", mime, encode_base64(&bytes)))
+}
+
+#[tauri::command]
+fn save_merged_pdf(
+    state: State<AppState>,
+    file_name: String,
+    pdf_bytes: Vec<u8>,
+    customer_name: String,
+    pages: i64,
+) -> Result<PrintJob, String> {
+    let _g = state.db_lock.lock().unwrap();
+    let conn = db::open_db(&state.app_dir).map_err(|e| e.to_string())?;
+    let settings = db::load_settings(&conn);
+    let order_no = db::next_order_no(&conn);
+    let now_iq = db::baghdad_now();
+    let today = now_iq.format("%Y-%m-%d").to_string();
+    let now_str = now_iq.format("%Y-%m-%d %H:%M:%S").to_string();
+
+    let save_root = PathBuf::from(&settings.save_dir).join(&today);
+    let _ = fs::create_dir_all(&save_root);
+    let clean_name = if file_name.trim().is_empty() {
+        format!("Images_Order_{}.pdf", order_no)
+    } else {
+        file_name.trim().to_string()
+    };
+    let stored_name = format!("Order_{}_{}", order_no, clean_name);
+    let full_path = save_root.join(&stored_name);
+
+    fs::write(&full_path, &pdf_bytes).map_err(|e| format!("تعذّر حفظ ملف PDF: {}", e))?;
+
+    let safe_pages = pages.max(1);
+    let total_iqd = db::calc_total(&settings, safe_pages, "bw", "single", 1, "none");
+    let file_path_str = full_path.to_string_lossy().to_string();
+    let file_size = pdf_bytes.len() as i64;
+    let note = format!("تم دمج {} صورة بملف PDF واحد", safe_pages);
+
+    conn.execute(
+        "INSERT INTO print_jobs (order_no, customer_name, file_name, file_path, file_size, pages, color_mode, sides, copies, binding, note, total_iqd, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'bw', 'single', 1, 'none', ?7, ?8, 'new', ?9)",
+        params![order_no, customer_name, clean_name, file_path_str, file_size, safe_pages, note, total_iqd, now_str],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let id = conn.last_insert_rowid();
+    Ok(PrintJob {
+        id,
+        order_no,
+        customer_name,
+        file_name: clean_name,
+        file_path: file_path_str,
+        file_size,
+        pages: safe_pages,
+        color_mode: "bw".to_string(),
+        sides: "single".to_string(),
+        copies: 1,
+        binding: "none".to_string(),
+        note,
+        total_iqd,
+        status: "new".to_string(),
+        created_at: now_str,
+    })
+}
+
+#[tauri::command]
 fn open_save_folder(state: State<AppState>) -> Result<(), String> {
     let s = {
         let _g = state.db_lock.lock().unwrap();
@@ -201,6 +330,9 @@ pub fn run() {
             delete_job,
             cleanup_paid_jobs,
             open_job_file,
+            open_job_file_with,
+            read_image_data_url,
+            save_merged_pdf,
             open_save_folder,
         ])
         .run(tauri::generate_context!())

@@ -1,6 +1,6 @@
 [package]
 name = "west-print-hub"
-version = "1.0.1"
+version = "1.0.3"
 description = "West Print Hub - Offline QR File Receiving & Print Cost Calculator"
 authors = ["WEST"]
 edition = "2021"

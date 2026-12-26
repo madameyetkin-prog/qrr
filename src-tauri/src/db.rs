@@ -3,6 +3,15 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn default_theme() -> String {
+    "dark".to_string()
+}
+
+pub fn baghdad_now() -> chrono::DateTime<chrono::Utc> {
+    // Iraq (Asia/Baghdad) is permanently UTC+3
+    chrono::Utc::now() + chrono::Duration::hours(3)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub shop_name: String,
@@ -17,6 +26,8 @@ pub struct Settings {
     pub staple_fee: f64,
     pub spiral_fee: f64,
     pub sound_enabled: bool,
+    #[serde(default = "default_theme")]
+    pub theme: String, // "dark" | "white" | "red" | "yellow"
 }
 
 impl Default for Settings {
@@ -34,6 +45,7 @@ impl Default for Settings {
             staple_fee: 250.0,
             spiral_fee: 1000.0,
             sound_enabled: true,
+            theme: default_theme(),
         }
     }
 }
@@ -159,7 +171,7 @@ pub fn save_settings(conn: &Connection, s: &Settings) -> Result<()> {
 }
 
 pub fn next_order_no(conn: &Connection) -> i64 {
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = baghdad_now().format("%Y-%m-%d").to_string();
     let max_today: Option<i64> = conn
         .query_row(
             "SELECT MAX(order_no) FROM print_jobs WHERE substr(created_at, 1, 10) = ?1",
